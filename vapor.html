@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Box Mod 電子煙模擬器 (最終版)</title>
+    <style>
+        /* 1. 全域樣式與佈局 */
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #0a0a0a; /* 深黑色背景 */
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            overflow: hidden;
+            font-family: sans-serif;
+            color: #fff;
+        }
+
+        /* 2. 啟動按鈕/遮罩 */
+        #start-overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+        }
+        #start-btn {
+            padding: 15px 30px;
+            font-size: 18px;
+            background: #333;
+            color: #fff;
+            border: 2px solid #555;
+            cursor: pointer;
+            border-radius: 8px;
+            transition: background 0.3s;
+        }
+        #start-btn:hover {
+            background: #555;
+        }
+
+        /* 3. 電子煙設備容器 (盒子在上，吸嘴在下) */
+        .vape-container {
+            position: relative;
+            width: 110px; 
+            height: auto;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            /* 調整位置，讓吸嘴正好在煙霧畫布的上方邊緣 */
+            margin-top: -150px; 
+            perspective: 500px;
+            z-index: 60; /* 確保設備在煙霧畫布上方 */
+        }
+
+        /* 機身 (盒子主體) - 在上方 */
+        .vape-body {
+            width: 100%;
+            height: 300px;
+            background: linear-gradient(to right, #2a2a2a, #3f3f3f, #2a2a2a);
+            border-radius: 12px;
+            border: 3px solid #1a1a1a;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: #777;
+            font-weight: bold;
+            box-shadow: inset 0 0 20px #000, 0 10px 20px rgba(0,0,0,0.5);
+            z-index: 2;
+            transform: rotateX(5deg);
+        }
+        .screen {
+             width: 70%; height: 30px; background: #000; margin-bottom: 10px; border-radius: 4px; border: 1px solid #333;
+             color: #0f0; font-family: monospace; font-size: 12px; display: flex; align-items: center; justify-content: center;
+             text-shadow: 0 0 5px #0f0;
+        }
+
+        /* 吸嘴 (凸出部分) - 在下方 */
+        .vape-mouthpiece {
+            width: 40px;
+            height: 45px;
+            background: #2f2f2f;
+            border-radius: 0 0 10px 10px; /* 圓角在底部 */
+            position: relative;
+            overflow: hidden;
+            border: 3px solid #1a1a1a;
+            border-top: none; 
+            margin-top: -3px; 
+            z-index: 1;
+        }
+
+        /* 內部的發熱絲 */
+        .coil {
+            position: absolute;
+            top: 40%; left: 50%;
+            transform: translate(-50%, -50%);
+            width: 70%;
+            height: 8px;
+            background: #2a2a2a;
+            border-radius: 10px;
+            box-shadow: inset 0 0 5px #000;
+            transition: all 0.1s ease-out;
+        }
+
+        /* 加熱狀態 (燈絲發紅) */
+        .vape-mouthpiece.heating .coil {
+            background: #ff4d00;
+            box-shadow: 
+                0 0 15px #ff4d00,
+                0 0 30px #ff7700,
+                inset 0 0 5px #ffaa00;
+        }
+
+        /* 狀態文字與畫布定位 */
+        .status-text {
+            position: absolute;
+            bottom: 50px;
+            width: 100%;
+            text-align: center;
+            color: #888;
+            font-size: 14px;
+            min-height: 20px;
+        }
+        
+        /* 4. 煙霧畫布 */
+        #smoke-canvas {
+            position: absolute;
+            /* 將畫布定位在中央，讓設備從上方覆蓋，煙霧從底部中央向上飄 */
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 400px;
+            height: 400px;
+            pointer-events: none;
+            z-index: 100; 
+        }
+    </style>
+</head>
+<body>
+
+    <div id="start-overlay">
+        <button id="start-btn">Start</button>
+    </div>
+
+    <canvas id="smoke-canvas" width="400" height="400"></canvas>
+    
+    <div class="vape-container">
+        <div class="vape-body">
+            <div class="screen">VAPE SIM</div>
+            <span class="power-text">Vapor</span>
+        </div>
+        <div class="vape-mouthpiece" id="vapeTip">
+            <div class="coil"></div>
+        </div>
+    </div>
+
+    <!-- <div class="status-text" id="status">請對著麥克風吹氣...</div> -->
+
+
+    <script>
+        const startBtn = document.getElementById('start-btn');
+        const startOverlay = document.getElementById('start-overlay');
+        const vapeTip = document.getElementById('vapeTip');
+        const statusText = document.getElementById('status');
+        const screenText = document.querySelector('.screen');
+        const canvas = document.getElementById('smoke-canvas');
+        const ctx = canvas.getContext('2d');
+
+        let audioContext, analyser, microphone, javascriptNode;
+        let isCurrentlyInhaling = false;
+        const SOUND_THRESHOLD = 30; // 聲音靈敏度閾值
+        let particles = [];
+
+        // ==========================================
+        // 煙霧粒子系統 (向上飄散 - 已修正)
+        // ==========================================
+        class Particle {
+            constructor() {
+                // 初始位置：畫布底部中央 (這就是吸嘴出口)
+                this.x = canvas.width / 2 + (Math.random() * 10 - 5); 
+                // 從畫布的中央底部 (靠近吸嘴的位置)
+                this.y = canvas.height / 2; 
+                
+                this.vx = Math.random() * 2 - 1; // 輕微左右
+                // --- 關鍵修正：向上速度 (負值) ---
+                this.vy = Math.random() * -3 - 2; // 向上速度 (-2 到 -5)
+                
+                this.alpha = 0.7; 
+                this.size = Math.random() * 15 + 8;
+                this.growth = Math.random() * 0.4 + 0.1;
+                this.fade = Math.random() * 0.008 + 0.004;
+            }
+
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                
+                this.vy *= 0.98; // 向上速度慢慢減緩
+                this.vx *= 1.01; 
+                
+                this.size += this.growth;
+                this.alpha -= this.fade;
+            }
+
+            draw() {
+                if (this.alpha <= 0) return;
+                ctx.globalAlpha = this.alpha;
+                ctx.beginPath();
+                let gradient = ctx.createRadialGradient(this.x, this.y, 0, this.x, this.y, this.size);
+                gradient.addColorStop(0, 'rgba(220, 220, 220, 0.5)'); 
+                gradient.addColorStop(1, 'rgba(180, 180, 180, 0)');
+                
+                ctx.fillStyle = gradient;
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        function animateSmoke() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].update();
+                particles[i].draw();
+                // 移除條件：向上超出畫布頂端
+                if (particles[i].alpha <= 0 || particles[i].y < -50) { 
+                    particles.splice(i, 1);
+                }
+            }
+            requestAnimationFrame(animateSmoke);
+        }
+
+        function generateSmokeBurst() {
+            for (let i = 0; i < 40; i++) {
+                setTimeout(() => {
+                    particles.push(new Particle());
+                }, i * 8);
+            }
+        }
+
+
+        // ==========================================
+        // 音訊處理 (Web Audio API)
+        // ==========================================
+        startBtn.addEventListener('click', () => {
+            startOverlay.style.display = 'none';
+            initAudio();
+            animateSmoke();
+            statusText.textContent = "麥克風已啟用，請嘗試吹氣/吸氣。";
+            screenText.textContent = "READY";
+        });
+
+        function initAudio() {
+            window.AudioContext = window.AudioContext || window.webkitAudioContext;
+            audioContext = new AudioContext();
+            
+            navigator.mediaDevices.getUserMedia({ audio: true, video: false })
+                .then(function(stream) {
+                    microphone = audioContext.createMediaStreamSource(stream);
+                    analyser = audioContext.createAnalyser();
+                    analyser.fftSize = 512;
+                    javascriptNode = audioContext.createScriptProcessor(2048, 1, 1);
+                    
+                    microphone.connect(analyser);
+                    analyser.connect(javascriptNode);
+                    javascriptNode.connect(audioContext.destination);
+
+                    javascriptNode.onaudioprocess = function() {
+                        const array = new Uint8Array(analyser.frequencyBinCount);
+                        analyser.getByteFrequencyData(array);
+                        let values = 0;
+                        for (let i = 0; i < array.length; i++) values += array[i];
+                        let averageVolume = values / array.length;
+
+                        // 狀態觸發邏輯
+                        if (averageVolume > SOUND_THRESHOLD) {
+                            if (!isCurrentlyInhaling) {
+                                isCurrentlyInhaling = true;
+                                vapeTip.classList.add('heating');
+                                //statusText.textContent = "加熱中 (模擬吸入)...";
+                                screenText.textContent = "FIRING...";
+                                screenText.style.color = "#ff4d00";
+                                screenText.style.textShadow = "0 0 5px #ff4d00";
+                            }
+                        } else {
+                            if (isCurrentlyInhaling) {
+                                isCurrentlyInhaling = false;
+                                vapeTip.classList.remove('heating');
+                                //statusText.textContent = "煙霧釋放 (向上飄)";
+                                screenText.textContent = "VAPE ON!";
+                                screenText.style.color = "#0f0";
+                                screenText.style.textShadow = "0 0 5px #0f0";
+                                generateSmokeBurst();
+                                
+                                setTimeout(()=>{ 
+                                    if(!isCurrentlyInhaling) {
+                                        //statusText.textContent = "等待下一次...";
+                                        screenText.textContent = "READY";
+                                    }
+                                }, 2000);
+                            }
+                        }
+                    }
+                })
+                .catch(function(err) {
+                    console.error("無法取得麥克風權限:", err);
+                    statusText.textContent = "錯誤：無法存取麥克風。請檢查瀏覽器設定。";
+                });
+        }
+    </script>
+</body>
+</html>
